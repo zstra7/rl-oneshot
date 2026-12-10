@@ -24,6 +24,12 @@ bucket_name = "hoop-pine-drawings"       # npx wrangler r2 bucket create hoop-pi
 [ai]
 binding = "AI"
 
+# At most 60 API calls a minute from one address.
+[[ratelimits]]
+name = "LIMITER"
+namespace_id = "4059"
+simple = { limit = 60, period = 60 }
+
 [vars]
 TURNSTILE_SITE_KEY = "0x4AAAAAAGpIgVhLLWgVB3rq"
 

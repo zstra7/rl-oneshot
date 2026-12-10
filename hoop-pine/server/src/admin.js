@@ -16,12 +16,17 @@ main{padding:16px;display:grid;gap:12px;grid-template-columns:repeat(auto-fill,m
 .meta{font-size:13px;color:var(--soft)}.tag{display:inline-block;font-size:12px;padding:2px 8px;border-radius:99px;background:#ffe6d5;color:#a8410a;margin-right:4px}
 .msg{font-size:18px;white-space:pre-wrap;overflow-wrap:anywhere}.row{display:flex;gap:8px;flex-wrap:wrap}
 #login{max-width:360px;margin:15vh auto;display:grid;gap:10px;padding:16px}.empty{grid-column:1/-1;color:var(--soft);text-align:center;padding:40px}
+.today{max-width:1200px;margin:12px auto 0;padding:0 16px;display:grid;gap:8px;grid-template-columns:repeat(auto-fill,minmax(170px,1fr))}
+.stat{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px}.stat b{display:block;font-size:20px}.stat .bar{height:6px;border-radius:3px;background:#f1e6d8;margin-top:6px;overflow:hidden}.stat .bar i{display:block;height:100%;background:#22cf9c}
+.stat.warn .bar i{background:#ffc21a}.stat.full .bar i{background:#d93a2b}.paused{grid-column:1/-1;background:#fde7e4;border:1px solid #f3b5ad;color:#8a1f15;border-radius:12px;padding:10px 12px;font-weight:600}
+#pause.on{background:#d93a2b;color:#fff;border-color:#d93a2b}
 </style></head><body>
 <div id="login"><h1>Hoop pine admin</h1><input id="pw" type="password" placeholder="Admin password" autocomplete="current-password"><button id="go">Open</button><p class="meta" id="err"></p></div>
 <div id="app" hidden>
 <header><h1>Hoop pine</h1>
 <button data-v="reported" class="on">Reported</button><button data-v="hidden">Hidden</button><button data-v="recent">Newest</button>
-<span class="meta" id="count"></span><span style="flex:1"></span><button id="out">Log out</button></header>
+<span class="meta" id="count"></span><span style="flex:1"></span><button id="pause">Pause new cones</button><button id="out">Log out</button></header>
+<section id="today" class="today"></section>
 <main id="list"></main></div>
 <script>
 {
@@ -35,7 +40,28 @@ async function api(path, opts = {}) {
   return r.json()
 }
 function logout(msg) { token = ''; localStorage.removeItem('hp-admin'); $('app').hidden = true; $('login').hidden = false; $('err').textContent = msg || '' }
+async function loadToday() {
+  const t = await api('/api/admin/today')
+  const c = t.counts, L = t.limits
+  const rows = [
+    ['New cones today', c.posts || 0, L.POSTS_PER_DAY],
+    ['Note checks (AI)', c.ai_text || 0, L.TEXT_CHECKS],
+    ['Drawing checks (AI)', c.ai_drawing || 0, L.DRAWING_CHECKS],
+    ['Reports today', c.reports || 0, L.REPORTS_PER_DAY],
+    ['Cones on the tree', t.totals.cones, L.MAX_CONES],
+    ['Drawings stored', t.totals.drawings, L.MAX_DRAWINGS],
+  ]
+  $('today').innerHTML = (t.paused ? '<div class="paused">New cones are paused. People can still visit and read the tree.</div>' : '') + rows.map(([label, n, max]) => {
+    const f = Math.min(1, n / max)
+    return '<div class="stat ' + (f >= 1 ? 'full' : f > .7 ? 'warn' : '') + '">' + esc(label) + '<b>' + n + ' <span class="meta">of ' + max + '</span></b><div class="bar"><i style="width:' + (f * 100) + '%"></i></div></div>'
+  }).join('')
+  $('pause').textContent = t.paused ? 'Resume new cones' : 'Pause new cones'
+  $('pause').classList.toggle('on', t.paused)
+  $('pause').dataset.paused = t.paused ? '1' : ''
+}
+$('pause').onclick = async () => { await api('/api/admin/pause', { method: 'POST', body: JSON.stringify({ paused: !$('pause').dataset.paused }) }); loadToday() }
 async function load() {
+  loadToday().catch(() => {})
   const { cones } = await api('/api/admin/cones?view=' + view)
   $('count').textContent = cones.length + (cones.length === 1 ? ' cone' : ' cones')
   $('list').innerHTML = cones.length ? cones.map(c => \`<article class="card \${c.hidden ? 'hidden' : ''}" data-id="\${esc(c.id)}">

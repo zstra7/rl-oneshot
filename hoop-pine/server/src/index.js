@@ -12,6 +12,7 @@
 import { hasBadWords, textVerdict, drawingVerdict } from './moderate.js'
 import { ADMIN_HTML } from './admin.js'
 import { SITE } from './site.gen.js'
+import { LIMITS, spend, used, paused, setPaused, today } from './budget.js'
 
 const COLORS = new Set(['orange', 'pink', 'sun', 'mint', 'sky', 'grape'])
 const MAX_MESSAGE = 280, MAX_NAME = 40, MAX_DRAWING = 150_000
@@ -123,7 +124,7 @@ function decodeDrawing(dataUrl) {
   const png = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
   const webp = bin.slice(0, 4) === 'RIFF' && bin.slice(8, 12) === 'WEBP'
   if (!png && !webp) return { error: 'That drawing could not be read.' }
-  return { bytes, type: png ? 'image/png' : 'image/webp', ext: png ? 'png' : 'webp' }
+  return { bytes, b64: m[2], type: png ? 'image/png' : 'image/webp', ext: png ? 'png' : 'webp' }
 }
 
 async function addCone(req, env, device) {
@@ -143,6 +144,12 @@ async function addCone(req, env, device) {
   if (drawing?.error) return fail(400, drawing.error)
   if (!message && !drawing) return fail(400, 'Write a note or draw something first.')
 
+  if (await paused(env)) return fail(503, 'The tree is resting for a little while. Please come back later.')
+  const counts = await env.DB.prepare('SELECT COUNT(*) AS cones, SUM(drawing_key IS NOT NULL) AS drawings FROM cones').first()
+  if (counts.cones >= LIMITS.MAX_CONES) return fail(503, 'The tree is full of cones! Thank you for coming.')
+  if (drawing && (counts.drawings || 0) >= LIMITS.MAX_DRAWINGS) return fail(503, 'The tree has all the drawings it can hold. A note would be lovely instead.')
+  if (await used(env, 'posts') >= LIMITS.POSTS_PER_DAY) return fail(503, "The tree has had a very big day. Please come back tomorrow.")
+
   const day = brisbaneDay()
   const ip = await ipHash(req, env, day)
   const q = await quota(env, device, ip, day)
@@ -155,13 +162,19 @@ async function addCone(req, env, device) {
 
   // Moderation: refuse unkind words outright; hold a doubtful drawing back.
   if (hasBadWords(message) || hasBadWords(name)) return fail(422, "Let's keep it kind. Try some different words?")
-  const tv = await textVerdict(env, [name && `From ${name}.`, message].filter(Boolean).join(' '))
-  if (!tv.ok) return fail(422, "Let's keep it kind. Try some different words?")
+  const words = [name && `From ${name}.`, message].filter(Boolean).join(' ')
+  if (words && await spend(env, 'ai_text', LIMITS.TEXT_CHECKS)) {
+    const tv = await textVerdict(env, words)
+    if (!tv.ok) return fail(422, "Let's keep it kind. Try some different words?")
+  }
   let hidden = 0, hiddenReason = null
   if (drawing) {
-    const dv = await drawingVerdict(env, drawing.bytes)
-    if (!dv.ok) { hidden = 1; hiddenReason = 'drawing check' }
+    if (await spend(env, 'ai_drawing', LIMITS.DRAWING_CHECKS)) {
+      const dv = await drawingVerdict(env, drawing.b64)
+      if (!dv.ok) { hidden = 1; hiddenReason = 'drawing check' }
+    } else { hidden = 1; hiddenReason = 'waiting for you (daily drawing checks used up)' }
   }
+  await spend(env, 'posts', Infinity)
 
   const id = 'c' + Date.now().toString(36) + randomId(4)
   let drawingKey = null
@@ -192,7 +205,7 @@ async function takeBack(req, env, device, id) {
   if (Date.now() - Date.parse(row.created_at) > TAKE_BACK_MS) return fail(403, 'It has been on the tree a while now, so it stays.')
   await env.DB.prepare('DELETE FROM cones WHERE id = ?').bind(id).run()
   await env.DB.prepare('DELETE FROM reports WHERE cone_id = ?').bind(id).run()
-  if (row.drawing_key) await env.DRAWINGS.delete(row.drawing_key)
+  if (row.drawing_key) await forgetDrawing(req, env, row.drawing_key)
   await bustList()
   const day = brisbaneDay()
   return json({ ok: true, me: await quota(env, device, await ipHash(req, env, day), day) })
@@ -204,6 +217,7 @@ async function report(req, env, device, id) {
   const ip = await ipHash(req, env, day)
   const today = await env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE device = ? AND created_at >= ?").bind(device, new Date(Date.now() - 86400e3).toISOString()).first()
   if (today.n >= 20) return json({ ok: true }) // quietly ignore a report spree
+  if (!(await spend(env, 'reports', LIMITS.REPORTS_PER_DAY))) return json({ ok: true })
   const r = await env.DB.prepare('INSERT OR IGNORE INTO reports (cone_id, device, ip_hash, created_at) VALUES (?,?,?,?)')
     .bind(id, device, ip, new Date().toISOString()).run()
   if (r.meta.changes) {
@@ -217,11 +231,23 @@ async function report(req, env, device, id) {
   return json({ ok: true })
 }
 
-async function drawingFile(env, key) {
+async function forgetDrawing(req, env, key) {
+  await env.DRAWINGS.delete(key)
+  await caches.default.delete(new Request(new URL(req.url).origin + '/api/drawings/' + key)).catch(() => {})
+}
+
+async function drawingFile(req, env, key, ctx) {
   if (!/^[a-z0-9]+\.(png|webp)$/.test(key)) return new Response('Not found', { status: 404 })
+  // Served from Cloudflare's edge cache, so asking for a drawing over and
+  // over doesn't read R2 over and over.
+  const cacheKey = new Request(new URL(req.url).origin + '/api/drawings/' + key)
+  const hit = await caches.default.match(cacheKey).catch(() => null)
+  if (hit) return hit
   const obj = await env.DRAWINGS.get(key)
-  if (!obj) return new Response('Not found', { status: 404 })
-  return new Response(obj.body, { headers: { 'content-type': obj.httpMetadata?.contentType || 'image/png', 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' } })
+  if (!obj) return new Response('Not found', { status: 404, headers: { 'cache-control': 'public, max-age=300' } })
+  const res = new Response(obj.body, { headers: { 'content-type': obj.httpMetadata?.contentType || 'image/png', 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' } })
+  ctx.waitUntil(caches.default.put(cacheKey, res.clone()).catch(() => {}))
+  return res
 }
 
 // ---------- admin ----------
@@ -237,13 +263,20 @@ async function admin(req, env, url, path) {
     const { results } = await env.DB.prepare(`SELECT * FROM cones WHERE ${where} ORDER BY created_at DESC LIMIT 200`).all()
     return json({ cones: results.map(r => ({ ...publicCone(r), hidden: !!r.hidden, hiddenReason: r.hidden_reason, reports: r.reports })) })
   }
+  if (path === '/api/admin/today' && req.method === 'GET') return json(await today(env))
+  if (path === '/api/admin/pause' && req.method === 'POST') {
+    const b = await req.json().catch(() => ({}))
+    await setPaused(env, !!b.paused)
+    return json(await today(env))
+  }
   // Try the moderation on some words or a drawing without posting anything.
   if (path === '/api/admin/check' && req.method === 'POST') {
     const b = await req.json().catch(() => ({}))
     const text = clean(b.text, MAX_MESSAGE)
     const out = { words: text ? (hasBadWords(text) ? 'refused' : 'ok') : null }
-    if (text) out.guard = await textVerdict(env, text)
-    if (b.drawing) { const d = decodeDrawing(b.drawing); out.drawing = d?.error ? d : await drawingVerdict(env, d.bytes, b.model || undefined) }
+    if (text && await spend(env, 'ai_text', LIMITS.TEXT_CHECKS)) out.guard = await textVerdict(env, text)
+    if (b.drawing && !(await spend(env, 'ai_drawing', LIMITS.DRAWING_CHECKS))) out.drawing = { error: 'daily drawing checks used up' }
+    else if (b.drawing) { const d = decodeDrawing(b.drawing); out.drawing = d?.error ? d : await drawingVerdict(env, d.b64, b.model || undefined) }
     return json(out)
   }
   const m = /^\/api\/admin\/cones\/([\w-]+)$/.exec(path)
@@ -257,7 +290,7 @@ async function admin(req, env, url, path) {
     const row = await env.DB.prepare('SELECT drawing_key FROM cones WHERE id = ?').bind(m[1]).first()
     await env.DB.prepare('DELETE FROM cones WHERE id = ?').bind(m[1]).run()
     await env.DB.prepare('DELETE FROM reports WHERE cone_id = ?').bind(m[1]).run()
-    if (row?.drawing_key) await env.DRAWINGS.delete(row.drawing_key)
+    if (row?.drawing_key) await forgetDrawing(req, env, row.drawing_key)
     await bustList()
     return json({ ok: true })
   }
@@ -276,11 +309,22 @@ function serveSite(path) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url)
     const path = url.pathname
     if (path === '/admin') return new Response(ADMIN_HTML, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } })
     if (!path.startsWith('/api/')) return serveSite(path)
+
+    // Each address may make so many API calls a minute (the page itself makes
+    // two or three per visit).
+    if (env.LIMITER) {
+      const ip = req.headers.get('cf-connecting-ip') || 'local'
+      // Cloudflare counts these roughly, per data centre: measured live, a
+      // burst gets through ~150 before it bites. The daily caps are the real
+      // spending limit; this just slows a flood.
+      const { success } = await env.LIMITER.limit({ key: ip }).catch(() => ({ success: true }))
+      if (!success) return fail(429, 'Slow down a little, then try again.')
+    }
 
     // Every visitor's device gets a random id, kept in a cookie.
     let device = deviceOf(req)
@@ -298,7 +342,7 @@ export default {
       if (path === '/api/config') res = json({ turnstileSiteKey: env.TURNSTILE_SITE_KEY || null })
       else if (path === '/api/cones' && req.method === 'GET') res = await listCones(req, env, fresh ? null : device)
       else if (path === '/api/cones' && req.method === 'POST') res = await addCone(req, env, fresh ? null : device)
-      else if (path.startsWith('/api/drawings/')) return drawingFile(env, path.slice('/api/drawings/'.length))
+      else if (path.startsWith('/api/drawings/')) return drawingFile(req, env, path.slice('/api/drawings/'.length), ctx)
       else if (path.startsWith('/api/admin/')) res = await admin(req, env, url, path)
       else {
         const m = /^\/api\/cones\/([\w-]+)(\/report)?$/.exec(path)

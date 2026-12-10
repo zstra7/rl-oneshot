@@ -89,5 +89,21 @@ const sixth = device(shared); await sixth('/api/cones')
 r = await sixth('/api/cones', { method: 'POST', body: JSON.stringify({ ...spot, message: 'one more' }) })
 assert.equal(r.status, 429); assert.match(r.body.error, /connection/); ok('a household can add five, the sixth is told to come back tomorrow')
 
+// Budgets and the pause switch
+let t = await adm('/api/admin/today'); assert.ok(t.body.counts.posts >= 6); ok('today\'s counters count new cones (' + t.body.counts.posts + ')')
+await adm('/api/admin/pause', { method: 'POST', body: JSON.stringify({ paused: true }) })
+const P = device('10.0.7.7'); await P('/api/cones')
+r = await P('/api/cones', { method: 'POST', body: JSON.stringify({ ...spot, message: 'while paused' }) })
+assert.equal(r.status, 503); assert.match(r.body.error, /resting/); ok('paused: no new cones, with a kind message')
+r = await P('/api/cones'); assert.equal(r.status, 200); ok('paused: the tree can still be visited')
+await adm('/api/admin/pause', { method: 'POST', body: JSON.stringify({ paused: false }) })
+r = await P('/api/cones', { method: 'POST', body: JSON.stringify({ ...spot, message: 'after the pause' }) })
+assert.equal(r.status, 201); ok('resumed: cones again')
+
+// One address hammering the API is slowed down.
+const H = device('10.0.6.6'); let limited = false
+for (let i = 0; i < 80 && !limited; i++) { r = await H('/api/config'); if (r.status === 429) limited = true }
+assert.ok(limited); ok('one address making 60+ calls a minute is told to slow down')
+
 r = await fetch(BASE + '/'); assert.equal(r.status, 200); assert.match(await r.text(), /Our Hoop Pine/); ok('the page itself is served')
 console.log(`\nAll ${n} checks passed.`)

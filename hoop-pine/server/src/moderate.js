@@ -72,16 +72,11 @@ const DRAWING_PROMPT = 'This is a simple finger drawing left on a public memoria
 // (Llama 4 Scout missed the swastika; LLaVA was retired in November 2026.)
 export const VISION_MODEL = '@cf/mistralai/mistral-small-3.1-24b-instruct'
 
-function b64(bytes) {
-  let s = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  return btoa(s)
-}
-
-export async function drawingVerdict(env, bytes, model = VISION_MODEL) {
+// Takes the drawing's base64 as it arrived, so nothing is encoded twice.
+export async function drawingVerdict(env, base64, model = VISION_MODEL) {
   if (!env.AI) return { ok: true, checked: false }
   try {
-    const url = 'data:image/png;base64,' + b64(bytes)
+    const url = 'data:image/png;base64,' + base64
     const r = await withTimeout(env.AI.run(model, {
       messages: [{ role: 'user', content: [{ type: 'text', text: DRAWING_PROMPT }, { type: 'image_url', image_url: { url } }] }],
       max_tokens: 5,
