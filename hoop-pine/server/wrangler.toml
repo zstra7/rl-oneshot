@@ -1,0 +1,33 @@
+name = "hoop-pine"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+# The built page (../dist) is served by the same Worker, so the page and the
+# API share one address: no CORS, and the device cookie just works.
+[assets]
+directory = "../dist"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/admin"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "hoop-pine"
+database_id = "REPLACE_WITH_YOUR_D1_ID"  # npx wrangler d1 create hoop-pine
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "DRAWINGS"
+bucket_name = "hoop-pine-drawings"       # npx wrangler r2 bucket create hoop-pine-drawings
+
+# Free tier: used to check notes, names and drawings. If it's unavailable
+# (out of the day's free allowance), posts still go through and rely on reports.
+[ai]
+binding = "AI"
+
+[vars]
+TURNSTILE_SITE_KEY = "1x00000000000000000000AA" # Cloudflare's test key: replace with yours
+
+# Secrets (npx wrangler secret put NAME), never in this file:
+#   ADMIN_TOKEN       the password for /admin
+#   IP_SALT           any long random string
+#   TURNSTILE_SECRET  from the Turnstile widget you create

@@ -54,7 +54,12 @@ npm run build    # static site in dist/
   up to 1000). `?seed=0` for an empty tree.
 - Without `?seed`, your own cones stay across reloads (localStorage).
 
-## For the real backend
+## The real backend
+
+It's built: see `server/README.md`. `npm run build:live` builds the page for it;
+`npm run build` (the default) builds against the mock.
+
+## Notes from before the backend
 
 - Store cones as rows; put drawings in object storage and return URLs rather
   than data URLs once there are hundreds.

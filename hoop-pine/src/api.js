@@ -1,3 +1,70 @@
+// The API the page talks to. Two backends with the same shape:
+//
+//   live  the Cloudflare Worker in ../server (built with VITE_API=live)
+//   mock  in memory, mirrored to localStorage, with fake latency: the default,
+//         and what the published preview runs on
+//
+//   listCones()        -> { cones, total, me }
+//   addCone(input)     -> { cone, takeBack: { until }, me }
+//   takeBack(id)       -> { me }
+//   reportCone(id)     -> { ok }
+//
+// Cone = { id, x, y, z, nx, ny, nz, yaw, color, message, drawing, name,
+//          createdAt, mine?, pending? }
+//   drawing  a URL (or a data URL in the mock), or null
+//   pending  your own cone, held back until it's been looked at
+// me = { canPost, nextAt, mine: [ids] }: one cone per device per Brisbane day.
+
+import { mulberry32 } from './rng.js'
+import { turnstileToken } from './turnstile.js'
+
+export const MODE = import.meta.env.VITE_API === 'live' ? 'live' : 'mock'
+export const MAX_MESSAGE = 280
+export const TAKE_BACK_MS = 10 * 60 * 1000
+
+// Take-back codes for this device's recent cones.
+const TB_KEY = 'hoop-pine-takeback-v1'
+function loadTB() { try { return JSON.parse(localStorage.getItem(TB_KEY)) || {} } catch { return {} } }
+function saveTB(m) { try { localStorage.setItem(TB_KEY, JSON.stringify(m)) } catch {} }
+export function canTakeBack(id) {
+  const t = loadTB()[id]
+  return !!t && Date.parse(t.until) > Date.now()
+}
+
+// ---------------- live ----------------
+class ApiError extends Error { constructor(msg, me) { super(msg); this.me = me } }
+async function call(path, opts = {}) {
+  let r
+  try {
+    r = await fetch(path, { credentials: 'same-origin', ...opts, headers: { 'content-type': 'application/json', ...(opts.headers || {}) } })
+  } catch { throw new ApiError("We couldn't reach the tree. Check your connection and try again.") }
+  const body = await r.json().catch(() => ({}))
+  if (!r.ok) throw new ApiError(body.error || 'That did not work. Please try again.', body.me)
+  return body
+}
+const live = {
+  async listCones() {
+    const r = await call('/api/cones')
+    const mine = new Set(r.me?.mine || [])
+    for (const c of r.cones) if (mine.has(c.id)) c.mine = true
+    return r
+  },
+  async addCone(input) {
+    const turnstile = await turnstileToken()
+    const r = await call('/api/cones', { method: 'POST', body: JSON.stringify({ ...input, turnstile }) })
+    const tb = loadTB(); tb[r.cone.id] = r.takeBack; saveTB(tb)
+    return r
+  },
+  async takeBack(id) {
+    const tb = loadTB()
+    const r = await call('/api/cones/' + encodeURIComponent(id), { method: 'DELETE', body: JSON.stringify({ code: tb[id]?.code }) })
+    delete tb[id]; saveTB(tb)
+    return r
+  },
+  async reportCone(id) { return call('/api/cones/' + encodeURIComponent(id) + '/report', { method: 'POST', body: '{}' }) },
+}
+
+// ---------------- mock ----------------
 // Mock API. Same shape a real backend would have:
 //
 //   GET  /cones            -> { cones: Cone[], total }
@@ -10,11 +77,8 @@
 // Here it lives in memory, mirrored to localStorage so your own cones survive
 // a reload, with a little fake network latency so loading states are real.
 
-import { mulberry32 } from './rng.js'
-
 const KEY = 'hoop-pine-cones-v1'
-export const MAX_CONES = 1000
-export const MAX_MESSAGE = 280
+export const MAX_CONES = 3000
 
 const wait = ms => new Promise(r => setTimeout(r, ms))
 const latency = () => 250 + Math.random() * 450
@@ -42,19 +106,20 @@ function ensure() {
   save()
 }
 
-export async function listCones() {
+async function mockList() {
   ensure()
   await wait(latency())
-  return { cones: db.cones.map(c => ({ ...c })), total: db.cones.length }
+  return { cones: db.cones.map(c => ({ ...c })), total: db.cones.length, me: mockMe() }
 }
 
-export async function addCone(input) {
+async function mockAdd(input) {
   ensure()
   await wait(latency() + 300)
   const message = String(input.message || '').trim().slice(0, MAX_MESSAGE)
   const drawing = typeof input.drawing === 'string' && input.drawing.startsWith('data:image/') ? input.drawing : null
   if (!message && !drawing) throw new Error('Write a note or draw something first.')
   if (db.cones.length >= MAX_CONES) throw new Error('The tree is full of cones!')
+  if (!mockMe().canPost) throw new ApiError("You've already added today's cone. You can add another tomorrow.", mockMe())
   const cone = {
     id: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
     x: +input.x, y: +input.y, z: +input.z,
@@ -69,10 +134,38 @@ export async function addCone(input) {
   }
   db.cones.push(cone)
   save()
-  return { ...cone }
+  const takeBack = { code: 'mock', until: new Date(Date.now() + TAKE_BACK_MS).toISOString() }
+  const tb = loadTB(); tb[cone.id] = takeBack; saveTB(tb)
+  return { cone: { ...cone }, takeBack, me: mockMe() }
 }
 
+function brisbaneDay() { return new Date(Date.now() + 10 * 3600e3).toISOString().slice(0, 10) }
+// The mock keeps the one-a-day rule too (add #unlimited to the address to skip it while testing).
+function mockMe() {
+  const today = brisbaneDay()
+  const unlimited = /unlimited/.test(location.hash)
+  const todays = db.cones.filter(c => c.mine && new Date(Date.parse(c.createdAt) + 10 * 3600e3).toISOString().slice(0, 10) === today)
+  const d = new Date(Date.now() + 10 * 3600e3)
+  const nextAt = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) - 10 * 3600e3).toISOString()
+  const canPost = unlimited || todays.length === 0
+  return { canPost, nextAt: canPost ? null : nextAt, mine: db.cones.filter(c => c.mine).map(c => c.id) }
+}
+async function mockTakeBack(id) {
+  ensure(); await wait(latency())
+  db.cones = db.cones.filter(c => c.id !== id); save()
+  const tb = loadTB(); delete tb[id]; saveTB(tb)
+  return { ok: true, me: mockMe() }
+}
+async function mockReport() { await wait(latency()); return { ok: true } }
+
 export function resetMock() { try { localStorage.removeItem(KEY) } catch {} db = null }
+
+
+const impl = MODE === 'live' ? live : { listCones: mockList, addCone: mockAdd, takeBack: mockTakeBack, reportCone: mockReport }
+export const listCones = (...a) => impl.listCones(...a)
+export const addCone = (...a) => impl.addCone(...a)
+export const takeBack = (...a) => impl.takeBack(...a)
+export const reportCone = (...a) => impl.reportCone(...a)
 
 // ---- sample data -------------------------------------------------------
 

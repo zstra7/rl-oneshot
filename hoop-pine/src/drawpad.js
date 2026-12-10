@@ -62,7 +62,6 @@ export class DrawPad {
   toDataURL(size = 320) {
     const c = document.createElement('canvas'); c.width = c.height = size
     this.paint(c.getContext('2d'), size, size)
-    const webp = c.toDataURL('image/webp', 0.82)
-    return webp.startsWith('data:image/webp') ? webp : c.toDataURL('image/png')
+    return c.toDataURL('image/png') // PNG: what the server's drawing check reads best
   }
 }

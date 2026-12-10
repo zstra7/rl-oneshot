@@ -48,6 +48,7 @@
   <button class="btn soft" id="readBtn">Read notes</button>
   <button class="btn primary" id="addBtn"><svg><use href="#cone"/></svg>Add a cone</button>
 </nav>
+<p class="tomorrow" id="tomorrow" hidden></p>
 
 <section class="sheet" id="compose" aria-labelledby="composeTitle" hidden>
   <div class="sheet-inner">
@@ -85,6 +86,7 @@
       </div>
     </div>
     <div class="sheet-foot">
+      <div id="turnstile"></div>
       <button class="btn primary big" id="submit" disabled><svg><use href="#cone"/></svg><span>Pop it on the tree</span></button>
     </div>
   </div>
@@ -94,6 +96,7 @@
   <div class="sheet-inner"><div class="sheet-body">
     <button class="close" id="closeViewer" aria-label="Close">×</button>
     <article class="note" id="note"></article>
+    <div class="note-actions" id="noteActions"></div>
     <div class="nav">
       <button class="btn soft round" id="prevNote" aria-label="Previous note">‹</button>
       <span id="noteIndex"></span>

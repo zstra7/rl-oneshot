@@ -6,6 +6,7 @@ import { ConeField, CONE_COLORS, coneGeometries, coneQuaternion, colorHex } from
 import * as api from './api.js'
 import { DrawPad, INKS } from './drawpad.js'
 import { makeConfetti } from './confetti.js'
+import { warmTurnstile } from './turnstile.js'
 import { buildCritters } from './critters.js'
 import { sunPosition, miltonTime, describeCode, fetchWeather, hashOverride, brisbaneAt } from './milton.js'
 
@@ -37,7 +38,7 @@ const openAnchors = (() => {
 const critters = buildCritters(scene, openAnchors, pickables)
 tree.scale.setScalar(0.001)
 
-const field = new ConeField(scene, 1000)
+const field = new ConeField(scene, 3000)
 
 const controls = new OrbitControls(camera, canvas)
 controls.enableDamping = true
@@ -267,8 +268,30 @@ function showCount(bump) {
 }
 
 const enterBtn = $('enter')
+// What this device may do today: one cone per Brisbane day.
+let me = { canPost: true, nextAt: null, mine: [] }
+function setMe(next) {
+  if (next) me = { ...me, ...next }
+  const add = $('addBtn')
+  const tomorrow = $('tomorrow')
+  if (me.canPost) {
+    add.innerHTML = '<svg><use href="#cone"/></svg>Add a cone'
+    tomorrow.hidden = true
+  } else {
+    add.innerHTML = '<svg><use href="#cone"/></svg>See my cone'
+    tomorrow.textContent = "You can add another cone tomorrow"
+    tomorrow.hidden = false
+  }
+}
+function myLatest() {
+  let best = -1
+  field.items.forEach((it, i) => { if (it.cone.mine && (best < 0 || it.cone.createdAt > field.items[best].cone.createdAt)) best = i })
+  return best
+}
+
 api.listCones().then(r => {
   cones = r.cones
+  setMe(r.me)
   enterBtn.disabled = false
   enterBtn.innerHTML = '<svg><use href="#cone"/></svg><span>Visit the tree</span>'
   showCount()
@@ -387,11 +410,17 @@ function stopPlacing() {
   flyHome()
   controls.dispatchEvent({ type: 'end' })
 }
-$('addBtn').addEventListener('click', startPlacing)
+$('addBtn').addEventListener('click', () => {
+  if (me.canPost) return startPlacing()
+  const i = myLatest()
+  if (i >= 0) openViewer(i)
+  else toast("You've added today's cone. You can add another tomorrow.")
+})
 $('cancelPlace').addEventListener('click', stopPlacing)
 
 const draft = { color: 'orange', mode: 'write' }
 function openCompose() {
+  if (api.MODE === 'live') warmTurnstile()
   state = 'compose'
   hint.hidden = true
   top.classList.add('away')
@@ -458,7 +487,9 @@ submit.addEventListener('click', async () => {
   submit.classList.add('busy')
   submit.querySelector('span').textContent = 'Popping it on'
   try {
-    const cone = await api.addCone({ ...ghostSpot, color: draft.color, message: msg.value, drawing: pad.empty ? null : pad.toDataURL(), name: $('name').value })
+    const res = await api.addCone({ ...ghostSpot, color: draft.color, message: msg.value, drawing: pad.empty ? null : pad.toDataURL(), name: $('name').value })
+    const cone = { ...res.cone, mine: true }
+    setMe(res.me)
     cones.push(cone)
     ghost.visible = false
     showSheet($('compose'), false)
@@ -469,7 +500,7 @@ submit.addEventListener('click', async () => {
       const v = new THREE.Vector3(cone.x, cone.y + 0.4, cone.z).project(camera)
       burst((v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight)
     }, 450)
-    setTimeout(() => toast('Your cone is on the tree. Thank you!'), 600)
+    setTimeout(() => toast(cone.pending ? "Thank you! Others will see it once it's been checked." : 'Your cone is on the tree. Thank you!'), 600)
     setTimeout(() => { if (state === 'idle') flyTo(cone, 15, 1600) }, 1900)
     top.classList.remove('away')
     showCount(true)
@@ -480,6 +511,11 @@ submit.addEventListener('click', async () => {
   } catch (err) {
     toast(err.message || 'That did not work. Please try again.')
     submit.disabled = false
+    if (err.me) {
+      // Already posted today (perhaps on another tab): put the cone away.
+      setMe(err.me)
+      if (!err.me.canPost) { showSheet($('compose'), false); stopPlacing() }
+    }
   } finally {
     submit.classList.remove('busy')
     submit.querySelector('span').textContent = 'Pop it on the tree'
@@ -507,13 +543,50 @@ function renderNote(i, swap) {
     ${c.message ? `<p class="msg">${esc(c.message)}</p>` : ''}
     <div class="meta"><svg style="color:${colorHex(c.color)}"><use href="#cone"/></svg>
       <span>${c.name ? 'From ' + esc(c.name) : 'From a friend'} · ${ago(c.createdAt)}</span>
-      ${c.mine ? '<span class="mine">Yours</span>' : ''}</div>`
+      ${c.mine ? '<span class="mine">Yours</span>' : ''}</div>
+    ${c.pending ? '<span class="pending">Only you can see this until it has been checked.</span>' : ''}`
+  renderActions(c)
   if (swap) { void note.offsetWidth; note.classList.remove('swap') }
   $('noteIndex').textContent = `${i + 1} of ${field.items.length}`
   const img = note.querySelector('img')
   if (img) img.onload = () => setSheetShift($('viewer'))
   requestAnimationFrame(() => setSheetShift($('viewer')))
 }
+// Under a note: take your own back (for 10 minutes), or report someone else's.
+const actions = $('noteActions')
+function renderActions(c) {
+  if (c.mine) {
+    actions.innerHTML = api.canTakeBack(c.id) ? '<button class="link" data-act="takeback">Take it back</button>' : ''
+  } else actions.innerHTML = '<button class="link" data-act="report">Report this note</button>'
+}
+actions.addEventListener('click', async e => {
+  const b = e.target.closest('button[data-act]'); if (!b) return
+  const it = field.items[viewing]; if (!it) return
+  const c = it.cone
+  const act = b.dataset.act
+  if (act === 'report') {
+    actions.innerHTML = '<span class="ask">Report this note as unkind?</span><button class="pill small" data-act="report-yes">Yes, report</button><button class="pill small" data-act="cancel">No</button>'
+  } else if (act === 'cancel') renderActions(c)
+  else if (act === 'report-yes') {
+    actions.innerHTML = '<span class="ask">Sending…</span>'
+    try { await api.reportCone(c.id); actions.innerHTML = "<span class=\"ask\">Thanks. We'll take a look.</span>" }
+    catch (err) { toast(err.message); renderActions(c) }
+  } else if (act === 'takeback') {
+    actions.innerHTML = '<span class="ask">Take your cone off the tree?</span><button class="pill small" data-act="takeback-yes">Yes</button><button class="pill small" data-act="cancel">No</button>'
+  } else if (act === 'takeback-yes') {
+    try {
+      const r = await api.takeBack(c.id)
+      const i = field.indexOf(c.id)
+      closeViewer()
+      field.remove(i)
+      cones = cones.filter(x => x.id !== c.id)
+      showCount(true)
+      setMe(r.me)
+      toast('Your cone is off the tree. You can add a new one.')
+    } catch (err) { toast(err.message); renderActions(c) }
+  }
+})
+
 function openViewer(i) {
   const was = state === 'view'
   viewing = i

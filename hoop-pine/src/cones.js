@@ -154,4 +154,19 @@ export class ConeField {
   }
 
   indexOf(id) { return this.items.findIndex(it => it.cone.id === id) }
+
+  // Take a cone off: the last instance moves into its slot.
+  remove(i, now = performance.now()) {
+    const last = this.items.length - 1
+    if (i < 0 || i > last) return
+    if (i !== last) {
+      this.items[i] = this.items[last]
+      this.body.setColorAt(i, this._c.set(colorHex(this.items[i].cone.color)))
+    }
+    this.items.pop()
+    this.body.count = this.stripes.count = this.items.length
+    if (i < this.items.length) this._write(i, now)
+    this.body.instanceColor.needsUpdate = true
+    this.body.instanceMatrix.needsUpdate = true; this.stripes.instanceMatrix.needsUpdate = true
+  }
 }
