@@ -20,8 +20,8 @@ npm run build    # static site in dist/
   and reflective stripes): 2 draw calls for any number of cones. Pop-in,
   drop-and-squash and wiggle animations; finger-sized picking in screen space
   that skips cones hidden behind the tree.
-- `src/critters.js` — the locals: five magpies strutting and pecking round the
-  base (tap one and it hops off), and a few empty XXXX tins in the grass.
+- `src/critters.js` — the locals: three magpies strutting and pecking round the
+  base (tap one and it hops off), and a few empty XXXX tins in the grass (tap one and it jumps).
 - `src/ibis.js` — the ibis. Jointed wings (the hand lags the arm and tucks on
   the upstroke), flap-and-glide flight with the neck out and legs trailing,
   banking into turns on a looping circuit round the tree. It lands along a
@@ -38,7 +38,17 @@ npm run build    # static site in dist/
   on the tree. Tap any cone (or Read notes) to read it; swipe or use the
   arrows to browse.
 
+- `src/milton.js` + `src/scene.js` — the sky is Milton's, now: the sun is
+  placed where it really is over Milton at this moment (Brisbane time), so
+  the tree goes through dawn, day, golden hour, dusk and a starry night. The
+  live weather comes from Open-Meteo (free, no key) every 15 minutes: cloud,
+  rain, fog and storms with lightning. If it can't be reached, the sky
+  follows the clock alone.
+
 ## Handy URLs
+
+- `#rain`, `#storm`, `#cloudy`, `#fog`, `#clear` and `#dawn`, `#noon`,
+  `#dusk`, `#night` (or joined, like `#night-storm`) preview a look.
 
 - `?seed=500` — start from a fresh mock database with 500 cones (any number
   up to 1000). `?seed=0` for an empty tree.

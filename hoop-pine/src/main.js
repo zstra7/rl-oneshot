@@ -7,6 +7,7 @@ import * as api from './api.js'
 import { DrawPad, INKS } from './drawpad.js'
 import { makeConfetti } from './confetti.js'
 import { buildCritters } from './critters.js'
+import { sunPosition, miltonTime, describeCode, fetchWeather, hashOverride, brisbaneAt } from './milton.js'
 
 const $ = id => document.getElementById(id)
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -40,7 +41,9 @@ const field = new ConeField(scene, 1000)
 
 const controls = new OrbitControls(camera, canvas)
 controls.enableDamping = true
-controls.enablePan = false
+controls.enablePan = true
+controls.panSpeed = 0.8
+controls.screenSpacePanning = true
 controls.minDistance = 6
 controls.maxDistance = 52
 controls.maxPolarAngle = Math.PI * 0.56
@@ -103,6 +106,12 @@ function flyTo(point, dist = 9, dur = 1100) {
   const toPos = clearView(p, dist)
   fly = { t0: performance.now(), dur: reduced ? 1 : dur, fromPos: camera.position.clone(), toPos, fromT: controls.target.clone(), toT: p }
 }
+const HOME_T = new THREE.Vector3(0, TREE_HEIGHT * 0.46, 0)
+function homePos() {
+  const dir = camera.position.clone().sub(controls.target).setY(0)
+  if (dir.lengthSq() < 0.01) dir.set(0, 0, 1)
+  return HOME_T.clone().addScaledVector(dir.normalize(), homeDistance()).setY(TREE_HEIGHT * 0.62)
+}
 function flyHome() {
   const dir = camera.position.clone().sub(controls.target).setY(0).normalize()
   const t = new THREE.Vector3(0, TREE_HEIGHT * 0.46, 0)
@@ -135,6 +144,18 @@ resize()
 // Idle spin comes back on its own after a while.
 let spinTimer = 0
 let state = 'intro' // intro | idle | place | compose | view
+// Panning stays near the tree: the point you orbit can wander a little way
+// out from the trunk and up and down it, no further.
+const PAN_R = 7, PAN_Y = [1, TREE_HEIGHT]
+controls.addEventListener('change', () => {
+  const t = controls.target
+  const r = Math.hypot(t.x, t.z)
+  let dx = 0, dz = 0
+  if (r > PAN_R) { dx = t.x * (PAN_R / r - 1); dz = t.z * (PAN_R / r - 1) }
+  const dy = Math.min(PAN_Y[1], Math.max(PAN_Y[0], t.y)) - t.y
+  if (!fly && (dx || dy || dz)) { t.x += dx; t.y += dy; t.z += dz; camera.position.x += dx; camera.position.y += dy; camera.position.z += dz }
+  resetBtn.classList.toggle('show', state === 'idle' && !fly && (camera.position.distanceTo(homePos()) > 4 || controls.target.distanceTo(HOME_T) > 1.5))
+})
 controls.addEventListener('start', () => {
   controls.autoRotate = false
   clearTimeout(spinTimer)
@@ -148,6 +169,7 @@ controls.addEventListener('end', () => {
 // ---------- loop ----------
 let grow = null
 const clock = new THREE.Clock()
+let lastFrame = performance.now()
 function frame(now) {
   const t = clock.getElapsedTime()
   if (fly) {
@@ -179,13 +201,60 @@ function frame(now) {
     halo.material.opacity = 0.55 + 0.35 * Math.sin(t * 4)
   }
   field.tick(now)
-  world.tick(t)
+  const dt = Math.min(0.1, (now - lastFrame) / 1000); lastFrame = now
+  world.tick(t, dt)
+  field.stripes.material.emissiveIntensity = 0.35 + 0.9 * (1 - Math.min(1, Math.max(0, (world.atmosphere.el + 6) / 12)))
   critters.tick(now)
   controls.update()
   renderer.render(scene, camera)
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
+
+const resetBtn = $('resetView')
+resetBtn.addEventListener('click', () => {
+  flyHome()
+  resetBtn.classList.remove('show')
+  controls.dispatchEvent({ type: 'end' })
+})
+
+// ---------- Milton, right now ----------
+// The sky follows the real time of day in Milton (where the sun actually is)
+// and the live weather there. Add #rain, #storm, #night, #dusk... to the
+// address to preview a look.
+let weather = null
+function updateSky(first) {
+  const o = hashOverride()
+  const when = o.hour != null ? brisbaneAt(o.hour) : new Date()
+  const { el, az } = sunPosition(when)
+  const code = o.code ?? weather?.code
+  const d = describeCode(code)
+  const cloud = o.code != null
+    ? ({ clear: 0.05, partly: 0.4, cloudy: 0.9, fog: 0.7, rain: 0.9, storm: 1 })[d.kind]
+    : (weather?.cloud ?? 0.2)
+  const target = {
+    el, az, cloud,
+    rain: d.kind === 'rain' ? Math.max(0.55, Math.min(1, (weather?.rain ?? 1) / 2 + 0.5)) : d.kind === 'storm' ? 1 : 0,
+    storm: d.kind === 'storm' ? 1 : 0,
+    fog: d.kind === 'fog' ? 1 : 0,
+    wind: weather?.wind ?? (d.kind === 'storm' ? 30 : 8),
+  }
+  world.setAtmosphere(target)
+  if (first) Object.assign(world.atmosphere, target)
+  const parts = ['Milton', miltonTime(when)]
+  if (weather && o.code == null) parts.push(`${Math.round(weather.temp)}°${d.label ? ', ' + d.label : ''}`)
+  else if (o.code != null) parts.push(d.label)
+  $('wx').textContent = parts.join(' · ')
+}
+updateSky(true)
+setInterval(() => updateSky(false), 30000)
+addEventListener('hashchange', () => updateSky(false))
+async function refreshWeather() {
+  const w = await fetchWeather()
+  if (w) { weather = w; updateSky(false) }
+}
+refreshWeather()
+setInterval(refreshWeather, 15 * 60 * 1000)
 
 // ---------- data ----------
 api.configureSeed(n => api.sampleCones(openAnchors, n))
@@ -281,6 +350,7 @@ function onTap(x, y) {
     raycaster.setFromCamera(ndc, camera)
     const bird = critters.poke(raycaster)
     if (bird === 'ibis') toast('Off goes the bin chicken!')
+    if (bird === 'can') toast(['Clunk!', 'Tinny!', 'Someone pick that up.', 'Empty, sadly.'][Math.floor(Math.random() * 4)])
     if (!bird && state === 'view') closeViewer()
   }
 }
@@ -338,6 +408,7 @@ $('moveBtn').addEventListener('click', () => {
   flyHome()
 })
 $('nevermind').addEventListener('click', () => { showSheet($('compose'), false); stopPlacing() })
+$('compose').addEventListener('click', e => e.stopPropagation())
 
 // Write / Draw tabs.
 const pad = new DrawPad($('pad'))
@@ -347,8 +418,9 @@ for (const b of document.querySelectorAll('.seg button')) {
     for (const o of document.querySelectorAll('.seg button')) o.setAttribute('aria-selected', String(o === b))
     $('writePane').hidden = draft.mode !== 'write'
     $('drawPane').hidden = draft.mode !== 'draw'
+    $('compose').classList.toggle('drawing', draft.mode === 'draw')
     if (draft.mode === 'draw') pad.resize()
-    $('compose').querySelector('.sheet-body').scrollTo({ top: 0, behavior: 'smooth' })
+    $('compose').querySelector('.sheet-body').scrollTo({ top: 0 })
     requestAnimationFrame(() => setSheetShift($('compose')))
   })
 }
@@ -361,7 +433,7 @@ inks.addEventListener('click', e => {
 })
 $('undoDraw').addEventListener('click', () => pad.undo())
 $('clearDraw').addEventListener('click', () => pad.clear())
-pad.onchange = updateSubmit
+pad.onchange = () => { $('pad').parentElement.classList.toggle('inked', !pad.empty); updateSubmit() }
 
 const msg = $('message')
 msg.addEventListener('input', () => { $('chars').textContent = msg.value.length; updateSubmit() })

@@ -8,7 +8,7 @@ export class DrawPad {
     this.ctx = canvas.getContext('2d')
     this.strokes = []
     this.ink = INKS[0]
-    this.width = 7
+    this.width = 8
     this.cur = null
     this.onchange = () => {}
     const ro = new ResizeObserver(() => this.resize())
@@ -42,7 +42,7 @@ export class DrawPad {
   clear() { this.strokes = []; this.redraw(); this.onchange() }
   get empty() { return this.strokes.length === 0 }
   paint(ctx, W, H) {
-    ctx.fillStyle = '#fffaf0'; ctx.fillRect(0, 0, W, H)
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H)
     ctx.lineCap = ctx.lineJoin = 'round'
     for (const s of this.strokes) {
       ctx.strokeStyle = s.ink; ctx.fillStyle = s.ink

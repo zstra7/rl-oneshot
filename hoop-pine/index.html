@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
 <title>Cones for our hoop pine</title>
-<meta name="claude:search" content="A 3D memorial for a much-loved hoop pine tree. Visitors spin the stylised tree, tap a branch to pop a colourful traffic cone onto it, and leave a short note or a finger drawing. Tapping any cone opens its message. Magpies strut around the base, an ibis flies laps and lands on the branches, and empty beer tins lie in the grass. Playful, sunset-coloured, built for phones.">
+<meta name="claude:search" content="A 3D memorial for a much-loved hoop pine tree. Visitors spin the stylised tree, tap a branch to pop a colourful traffic cone onto it, and leave a short note or a finger drawing. Tapping any cone opens its message. The sky follows the real time of day and weather in Milton, Brisbane. Magpies strut around the base, an ibis flies laps and lands on the branches, and empty beer tins lie in the grass. Playful, sunset-coloured, built for phones.">
 <meta name="theme-color" content="#ffd9c2">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -12,7 +12,7 @@
 <link rel="stylesheet" href="./src/style.css">
 </head>
 <body>
-<canvas id="gl" aria-label="The hoop pine. Drag to spin it, pinch to zoom."></canvas>
+<canvas id="gl" aria-label="The hoop pine. Drag to spin it, pinch to zoom, two fingers to move it."></canvas>
 <canvas id="confetti" aria-hidden="true"></canvas>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -29,9 +29,15 @@
     <div>
       <h1>Our Hoop Pine</h1>
       <p id="count">Gathering the cones…</p>
+      <p class="wx" id="wx" aria-live="polite"></p>
     </div>
   </div>
 </header>
+
+<button class="reset-view" id="resetView" aria-label="Reset the view">
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+  <span>Reset view</span>
+</button>
 
 <div class="hint" id="hint" role="status" aria-live="polite" hidden>
   <span id="hintText">Tap a spot on the tree for your cone</span>
@@ -44,33 +50,44 @@
 </nav>
 
 <section class="sheet" id="compose" aria-labelledby="composeTitle" hidden>
-  <div class="sheet-inner"><div class="sheet-body">
+  <div class="sheet-inner">
     <div class="sheet-head">
-      <h2 id="composeTitle">Leave a little something</h2>
-      <button class="link" id="moveBtn">Move my cone</button>
+      <h2 id="composeTitle">Leave a note</h2>
+      <button class="pill small" id="moveBtn">Move cone</button>
+      <button class="close" id="nevermind" aria-label="Never mind, take my cone off">×</button>
     </div>
-    <div class="seg" role="tablist">
-      <button role="tab" aria-selected="true" data-mode="write">Write a note</button>
-      <button role="tab" aria-selected="false" data-mode="draw">Draw</button>
-    </div>
-    <div class="pane" id="writePane">
-      <textarea id="message" maxlength="280" rows="3" placeholder="A memory, a thank you, or just hello…"></textarea>
-      <div class="charcount"><span id="chars">0</span> / 280</div>
-    </div>
-    <div class="pane" id="drawPane" hidden>
-      <canvas class="pad" id="pad" aria-label="Drawing space. Draw with your finger."></canvas>
-      <div class="padbar">
+    <div class="sheet-body">
+      <div class="seg" role="tablist">
+        <button role="tab" aria-selected="true" data-mode="write">Write a note</button>
+        <button role="tab" aria-selected="false" data-mode="draw">Draw</button>
+      </div>
+      <div class="pane" id="writePane">
+        <textarea id="message" maxlength="280" rows="3" placeholder="A memory, a thank you, or just hello…"></textarea>
+        <div class="charcount"><span id="chars">0</span> / 280</div>
+      </div>
+      <div class="pane" id="drawPane" hidden>
+        <div class="pad-wrap">
+          <canvas class="pad" id="pad" aria-label="Drawing space. Draw with your finger."></canvas>
+          <div class="pad-hint" id="padHint" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.8 2.8 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
+            <span>Draw in here with your finger</span>
+          </div>
+          <div class="pad-tools">
+            <button class="pill small" id="undoDraw">Undo</button>
+            <button class="pill small" id="clearDraw">Clear</button>
+          </div>
+        </div>
         <div class="inks" id="inks"></div>
-        <button class="pill" id="undoDraw">Undo</button>
-        <button class="pill" id="clearDraw">Clear</button>
+      </div>
+      <div class="extras">
+        <div class="swatches" id="swatches" aria-label="Cone colour"></div>
+        <input id="name" maxlength="40" autocomplete="name" placeholder="Your name (optional)">
       </div>
     </div>
-    <p class="label">Cone colour</p>
-    <div class="swatches" id="swatches"></div>
-    <input id="name" maxlength="40" autocomplete="name" placeholder="Your name (you can leave this blank)">
-    <button class="btn primary big" id="submit" disabled><svg><use href="#cone"/></svg><span>Pop it on the tree</span></button>
-    <button class="link center" id="nevermind">Never mind</button>
-  </div></div>
+    <div class="sheet-foot">
+      <button class="btn primary big" id="submit" disabled><svg><use href="#cone"/></svg><span>Pop it on the tree</span></button>
+    </div>
+  </div>
 </section>
 
 <section class="sheet viewer" id="viewer" aria-live="polite" hidden>
