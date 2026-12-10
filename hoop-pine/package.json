@@ -7,7 +7,8 @@
     "dev": "vite --host",
     "build": "vite build",
     "preview": "vite preview --host",
-    "build:live": "VITE_API=live vite build"
+    "build:live": "VITE_API=live vite build",
+    "build:vercel": "VITE_API=live VITE_API_BASE=${VITE_API_BASE:-https://hoop-pine.space-carball-mp.workers.dev} vite build"
   },
   "dependencies": {
     "three": "^0.170.0"

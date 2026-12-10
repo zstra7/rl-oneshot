@@ -32,13 +32,25 @@ export function canTakeBack(id) {
 }
 
 // ---------------- live ----------------
+// Where the API is: the same site by default, or the Cloudflare Worker's
+// address when the page is hosted elsewhere (Vercel), set at build time.
+export const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '')
+export const apiUrl = path => (path && path.startsWith('/api/') ? API_BASE + path : path)
+
+// This device's id: handed out by the server on the first visit, kept here,
+// and sent with every call (one cone per device per day).
+const DEV_KEY = 'hoop-pine-device-v1'
+let deviceId = null
+try { deviceId = localStorage.getItem(DEV_KEY) } catch {}
+
 class ApiError extends Error { constructor(msg, me) { super(msg); this.me = me } }
 async function call(path, opts = {}) {
   let r
   try {
-    r = await fetch(path, { credentials: 'same-origin', ...opts, headers: { 'content-type': 'application/json', ...(opts.headers || {}) } })
+    r = await fetch(API_BASE + path, { credentials: API_BASE ? 'omit' : 'same-origin', ...opts, headers: { 'content-type': 'application/json', ...(deviceId && { 'x-device': deviceId }), ...(opts.headers || {}) } })
   } catch { throw new ApiError("We couldn't reach the tree. Check your connection and try again.") }
   const body = await r.json().catch(() => ({}))
+  if (body.device && !deviceId) { deviceId = body.device; try { localStorage.setItem(DEV_KEY, deviceId) } catch {} }
   if (!r.ok) throw new ApiError(body.error || 'That did not work. Please try again.', body.me)
   return body
 }
@@ -46,12 +58,13 @@ const live = {
   async listCones() {
     const r = await call('/api/cones')
     const mine = new Set(r.me?.mine || [])
-    for (const c of r.cones) if (mine.has(c.id)) c.mine = true
+    for (const c of r.cones) { if (mine.has(c.id)) c.mine = true; c.drawing = apiUrl(c.drawing) }
     return r
   },
   async addCone(input) {
     const turnstile = await turnstileToken()
     const r = await call('/api/cones', { method: 'POST', body: JSON.stringify({ ...input, turnstile }) })
+    r.cone.drawing = apiUrl(r.cone.drawing)
     const tb = loadTB(); tb[r.cone.id] = r.takeBack; saveTB(tb)
     return r
   },

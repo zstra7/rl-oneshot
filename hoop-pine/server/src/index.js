@@ -40,9 +40,24 @@ async function sha256(text) {
 const randomId = (bytes = 16) => [...crypto.getRandomValues(new Uint8Array(bytes))].map(b => b.toString(16).padStart(2, '0')).join('')
 const clean = (s, max) => String(s ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f​-‏‪-‮⁦-⁩]/g, '').trim().slice(0, max)
 
+// The device id comes in an x-device header (the page keeps it in
+// localStorage), so it works when the page is on another site (Vercel): Safari
+// blocks cookies between sites. A cookie still works on the same site.
 function deviceOf(req) {
+  const h = req.headers.get('x-device')
+  if (h && /^[a-f0-9]{32}$/.test(h)) return h
   const m = /(?:^|;\s*)hp_dev=([a-f0-9]{32})/.exec(req.headers.get('cookie') || '')
   return m ? m[1] : null
+}
+const allowedOrigins = env => (env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean)
+function cors(res, origin) {
+  const r = new Response(res.body, res)
+  r.headers.set('access-control-allow-origin', origin)
+  r.headers.set('vary', 'origin')
+  r.headers.set('access-control-allow-headers', 'content-type, x-device')
+  r.headers.set('access-control-allow-methods', 'GET, POST, DELETE, OPTIONS')
+  r.headers.set('access-control-max-age', '86400')
+  return r
 }
 function deviceCookie(id) {
   return `hp_dev=${id}; Path=/; Max-Age=${60 * 60 * 24 * 730}; HttpOnly; Secure; SameSite=Lax`
@@ -317,6 +332,7 @@ export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url)
     const path = url.pathname
+    if (!path.startsWith('/api/') && path !== '/admin' && env.SITE_URL) return Response.redirect(env.SITE_URL, 302)
     if (path === '/admin') return new Response(ADMIN_HTML, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } })
     if (!path.startsWith('/api/')) return serveSite(path)
 
@@ -336,11 +352,11 @@ export default {
     const fresh = !device
     if (fresh) device = randomId(16)
 
-    // Writes only from this site's own pages.
-    if (req.method !== 'GET' && !path.startsWith('/api/admin/')) {
-      const origin = req.headers.get('origin')
-      if (origin && origin !== url.origin) return fail(403, 'Not allowed.')
-    }
+    // Only this site's own pages (and the ones in ALLOWED_ORIGINS) may write.
+    const origin = req.headers.get('origin')
+    const crossOk = origin && origin !== url.origin && allowedOrigins(env).includes(origin)
+    if (req.method === 'OPTIONS') return crossOk && !path.startsWith('/api/admin/') ? cors(new Response(null, { status: 204 }), origin) : new Response(null, { status: 403 })
+    if (req.method !== 'GET' && !path.startsWith('/api/admin/') && origin && origin !== url.origin && !crossOk) return fail(403, 'Not allowed.')
 
     let res
     try {
@@ -359,7 +375,12 @@ export default {
       console.error(e)
       res = fail(500, 'Something went wrong on our side. Please try again.')
     }
-    if (fresh) { res = new Response(res.body, res); res.headers.append('set-cookie', deviceCookie(device)) }
-    return res
+    if (fresh && path === '/api/cones' && req.method === 'GET') {
+      // Hand a new visitor their device id, for the page to keep.
+      const body = await res.json()
+      res = json({ ...body, device }, res.status)
+      res.headers.append('set-cookie', deviceCookie(device))
+    }
+    return crossOk ? cors(res, origin) : res
   },
 }

@@ -51,6 +51,23 @@ npm run deploy                             # builds the page and publishes
 It's then at `https://hoop-pine.<your-subdomain>.workers.dev`, and the admin
 page at `/admin`. A domain later: Workers > hoop-pine > Settings > Domains.
 
+## The page on Vercel
+
+The page can be hosted anywhere; the Worker is the API. On Vercel, import
+the repository (framework Vite; `vercel.json` sets the build), then tell the
+Worker which address the page is on:
+
+```
+# wrangler.toml [vars]
+ALLOWED_ORIGINS = "https://your-site.vercel.app"   # comma-separated
+SITE_URL = "https://your-site.vercel.app"           # the Worker's own address then redirects there
+```
+
+and add the same hostname to the Turnstile widget's domains. The page finds
+the API through `VITE_API_BASE` (default: the workers.dev address, set in
+`npm run build:vercel`). The device id travels in an `x-device` header kept in
+localStorage, because Safari blocks cookies between sites.
+
 ## Working on it locally
 
 ```

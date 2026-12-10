@@ -3,12 +3,14 @@
 // out of sight unless Cloudflare wants the person to tick a box, in which
 // case it appears just above the button.
 
+import { API_BASE } from './api.js'
+
 let siteKey, ready, widget, pending = null
 
 function load() {
   if (ready) return ready
   ready = (async () => {
-    const cfg = await fetch('/api/config').then(r => r.json()).catch(() => ({}))
+    const cfg = await fetch(API_BASE + '/api/config').then(r => r.json()).catch(() => ({}))
     siteKey = cfg.turnstileSiteKey
     if (!siteKey) return null
     await new Promise((res, rej) => {
