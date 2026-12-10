@@ -21,9 +21,13 @@ npm run build    # static site in dist/
   drop-and-squash and wiggle animations; finger-sized picking in screen space
   that skips cones hidden behind the tree.
 - `src/critters.js` — the locals: five magpies strutting and pecking round the
-  base (tap one and it hops off), an ibis that laps the tree, lands on the
-  branches or the grass, preens and takes off again (tap it to shoo it), and
-  a few empty XXXX tins in the grass.
+  base (tap one and it hops off), and a few empty XXXX tins in the grass.
+- `src/ibis.js` — the ibis. Jointed wings (the hand lags the arm and tucks on
+  the upstroke), flap-and-glide flight with the neck out and legs trailing,
+  banking into turns on a looping circuit round the tree. It lands along a
+  curve from outside the crown with a flare (body up, backbeats, legs swung
+  forward), folds its wings, then preens and stretches on a branch or walks
+  and probes the grass. Tap it on the ground or a branch to shoo it.
 - `src/api.js` — **the mock API**. `listCones()` and `addCone()` with fake
   latency, validation, and the data shape a real backend should return
   (documented at the top of the file). Stored in memory and mirrored to

@@ -33,7 +33,7 @@ const openAnchors = (() => {
   const up = new THREE.Vector3(0, 1, 0)
   return anchors.filter(a => { r.set(a.p.clone().add(new THREE.Vector3(0, 0.05, 0)), up); return r.intersectObjects(pickables, false).length === 0 })
 })()
-const critters = buildCritters(scene, openAnchors)
+const critters = buildCritters(scene, openAnchors, pickables)
 tree.scale.setScalar(0.001)
 
 const field = new ConeField(scene, 1000)
