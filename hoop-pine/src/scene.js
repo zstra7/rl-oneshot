@@ -102,6 +102,7 @@ export function buildWorld(scene) {
   return {
     tick: (t, dt) => { sparkleMat.uniforms.t.value = t; atmos.tick(t, dt) },
     setAtmosphere: atmos.set,
+    addFairyLights: atmos.addFairyLights,
     atmosphere: atmos.now,
   }
 }
@@ -134,6 +135,7 @@ function skyAt(el) {
 
 function buildAtmosphere(scene, { sky, hemi, sun, sparkleMat }) {
   const rand = mulberry32(11)
+  const lampMats = []
   // Stars
   const sp = new Float32Array(600 * 3)
   for (let i = 0; i < 600; i++) {
@@ -194,6 +196,32 @@ function buildAtmosphere(scene, { sky, hemi, sun, sparkleMat }) {
   rain.frustumCulled = false
   scene.add(rain)
 
+  // Night lights: warm uplights in the grass aimed up the trunk, and soft
+  // warm points in the crown. Off (intensity 0) by day.
+  const uplights = []
+  for (const a of [0.6, 2.7, 4.8]) {
+    const l = new THREE.SpotLight('#ffc27a', 0, 40, 0.55, 0.6, 1.1)
+    l.position.set(Math.cos(a) * 3.2, 0.3, Math.sin(a) * 3.2)
+    l.target.position.set(0, 11, 0)
+    l.userData.full = 130
+    scene.add(l, l.target)
+    // the lamp itself, a little glowing puck in the grass
+    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.16, 12), new THREE.MeshStandardMaterial({ color: '#3b3640', emissive: '#ffc27a', emissiveIntensity: 0 }))
+    lamp.position.set(l.position.x, 0.08, l.position.z)
+    scene.add(lamp)
+    lampMats.push(lamp.material)
+    uplights.push(l)
+  }
+  const crownGlow = []
+  for (const [y, r] of [[7, 0], [12, 0], [17, 0]]) {
+    const l = new THREE.PointLight('#ffd39a', 0, 14, 1.2)
+    l.position.set(r, y, 0)
+    l.userData.full = 26
+    scene.add(l)
+    crownGlow.push(l)
+  }
+  let nightAmount = 0
+
   // What we are heading for, and where we are; everything eases between.
   const target = { el: 8, az: 290, cloud: 0.15, rain: 0, storm: 0, fog: 0, wind: 8 }
   const now = { ...target }
@@ -232,10 +260,16 @@ function buildAtmosphere(scene, { sky, hemi, sun, sparkleMat }) {
     const ld = useSun ? dirOf(Math.max(el, 6), now.az) : moonDir
     sun.position.copy(ld).multiplyScalar(40).add(sun.target.position)
     const clear = 1 - Math.min(0.85, now.cloud * 0.75 + now.rain * 0.3)
-    sun.intensity = useSun ? (0.25 + 2.3 * THREE.MathUtils.smoothstep(el, -3, 10)) * clear : 0.45 * (1 - now.cloud * 0.6)
+    sun.intensity = useSun ? (0.25 + 2.3 * THREE.MathUtils.smoothstep(el, -3, 10)) * clear : 1.0 * (1 - now.cloud * 0.45)
     sun.color.copy(useSun ? C('#ffd6a8').lerp(C('#fff6e6'), 1 - low) : C('#a9b8ff'))
-    hemi.intensity = 0.38 + 0.9 * day + flash * 2
-    hemi.color.copy(top).lerp(C('#ffffff'), 0.35)
+    const night = 1 - day
+    hemi.intensity = 0.38 + 0.9 * day + 0.75 * night + flash * 2
+    hemi.color.copy(top).lerp(C('#ffffff'), 0.35).lerp(C('#9fb2ff'), night * 0.6)
+    // At night the tree is lit like a memorial: warm lamps at its foot
+    // washing up the trunk, a glow in the crown, and fairy lights.
+    for (const l of uplights) l.intensity = night * l.userData.full
+    for (const l of crownGlow) l.intensity = night * l.userData.full
+    nightAmount = night
     hemi.groundColor.copy(C('#e0a27a').multiplyScalar(0.3 + 0.7 * day))
 
     starMat.opacity = (1 - day) * (1 - Math.min(1, now.cloud * 1.2)) * 0.95
@@ -257,11 +291,46 @@ function buildAtmosphere(scene, { sky, hemi, sun, sparkleMat }) {
     rainMat.uniforms.amount.value = Math.min(1, now.rain)
     rainMat.uniforms.wind.value = now.wind / 25
     rain.visible = now.rain > 0.02
+    for (const m of lampMats) m.emissiveIntensity = night * 2.5
+    if (fairy) {
+      fairy.material.opacity = night
+      fairy.visible = night > 0.02
+    }
     sparkleMat.uniforms.glow = sparkleMat.uniforms.glow || { value: 1 }
+  }
+
+  // Fairy lights strung through the crown: warm points that twinkle.
+  let fairy = null, fairyBase = null
+  function addFairyLights(points, parent = scene) {
+    const N = points.length
+    const geo = new THREE.SphereGeometry(0.075, 8, 6)
+    fairy = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, fog: false, toneMapped: false }), N)
+    const m = new THREE.Matrix4(), c = new THREE.Color()
+    const warm = ['#ffd27a', '#ffe7b3', '#ffb35c', '#fff1d0']
+    fairyBase = []
+    points.forEach((p, i) => {
+      m.makeTranslation(p.x, p.y, p.z)
+      fairy.setMatrixAt(i, m)
+      c.set(warm[i % warm.length]).multiplyScalar(1.6)
+      fairy.setColorAt(i, c)
+      fairyBase.push(c.clone())
+    })
+    fairy.visible = false
+    parent.add(fairy)
+  }
+  function twinkle(t) {
+    if (!fairy || !fairy.visible) return
+    const c = new THREE.Color()
+    for (let i = 0; i < fairyBase.length; i++) {
+      const k = 0.55 + 0.45 * Math.sin(t * (1.3 + (i % 7) * 0.31) + i * 2.1)
+      fairy.setColorAt(i, c.copy(fairyBase[i]).multiplyScalar(k))
+    }
+    fairy.instanceColor.needsUpdate = true
   }
 
   return {
     now,
+    addFairyLights,
     set(next) { Object.assign(target, next) },
     tick(t, dt = 0.016) {
       const k = 1 - Math.exp(-dt * 0.8)
@@ -282,6 +351,7 @@ function buildAtmosphere(scene, { sky, hemi, sun, sparkleMat }) {
       }
       flash = Math.max(0, flash - dt * 5)
       apply(t)
+      twinkle(t)
     },
   }
 }
