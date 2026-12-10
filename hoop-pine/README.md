@@ -20,6 +20,10 @@ npm run build    # static site in dist/
   and reflective stripes): 2 draw calls for any number of cones. Pop-in,
   drop-and-squash and wiggle animations; finger-sized picking in screen space
   that skips cones hidden behind the tree.
+- `src/critters.js` — the locals: five magpies strutting and pecking round the
+  base (tap one and it hops off), an ibis that laps the tree, lands on the
+  branches or the grass, preens and takes off again (tap it to shoo it), and
+  a few empty XXXX tins in the grass.
 - `src/api.js` — **the mock API**. `listCones()` and `addCone()` with fake
   latency, validation, and the data shape a real backend should return
   (documented at the top of the file). Stored in memory and mirrored to

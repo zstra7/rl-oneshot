@@ -6,6 +6,7 @@ import { ConeField, CONE_COLORS, coneGeometries, coneQuaternion, colorHex } from
 import * as api from './api.js'
 import { DrawPad, INKS } from './drawpad.js'
 import { makeConfetti } from './confetti.js'
+import { buildCritters } from './critters.js'
 
 const $ = id => document.getElementById(id)
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -32,6 +33,7 @@ const openAnchors = (() => {
   const up = new THREE.Vector3(0, 1, 0)
   return anchors.filter(a => { r.set(a.p.clone().add(new THREE.Vector3(0, 0.05, 0)), up); return r.intersectObjects(pickables, false).length === 0 })
 })()
+const critters = buildCritters(scene, openAnchors)
 tree.scale.setScalar(0.001)
 
 const field = new ConeField(scene, 1000)
@@ -46,13 +48,13 @@ controls.minPolarAngle = 0.15
 controls.rotateSpeed = 0.7
 controls.autoRotate = !reduced
 controls.autoRotateSpeed = 0.55
-controls.target.set(0, TREE_HEIGHT * 0.5, 0)
+controls.target.set(0, TREE_HEIGHT * 0.46, 0)
 
 function homeDistance() {
   const a = innerWidth / innerHeight
-  return a < 0.8 ? 40 : 37
+  return a < 0.8 ? 43 : 38
 }
-camera.position.set(0, TREE_HEIGHT * 0.55, homeDistance())
+camera.position.set(0, TREE_HEIGHT * 0.62, homeDistance())
 
 // Ghost cone, for choosing a spot.
 const ghost = (() => {
@@ -103,8 +105,8 @@ function flyTo(point, dist = 9, dur = 1100) {
 }
 function flyHome() {
   const dir = camera.position.clone().sub(controls.target).setY(0).normalize()
-  const t = new THREE.Vector3(0, TREE_HEIGHT * 0.5, 0)
-  fly = { t0: performance.now(), dur: reduced ? 1 : 1200, fromPos: camera.position.clone(), toPos: t.clone().addScaledVector(dir, homeDistance()).setY(TREE_HEIGHT * 0.55), fromT: controls.target.clone(), toT: t }
+  const t = new THREE.Vector3(0, TREE_HEIGHT * 0.46, 0)
+  fly = { t0: performance.now(), dur: reduced ? 1 : 1200, fromPos: camera.position.clone(), toPos: t.clone().addScaledVector(dir, homeDistance()).setY(TREE_HEIGHT * 0.62), fromT: controls.target.clone(), toT: t }
 }
 const ease = t => 1 - Math.pow(1 - t, 3)
 
@@ -178,6 +180,7 @@ function frame(now) {
   }
   field.tick(now)
   world.tick(t)
+  critters.tick(now)
   controls.update()
   renderer.render(scene, camera)
   requestAnimationFrame(frame)
@@ -272,8 +275,13 @@ function onTap(x, y) {
   }
   if (state === 'idle' || state === 'view') {
     const i = field.pick(x, y, camera, canvas.getBoundingClientRect(), pickables)
-    if (i >= 0) openViewer(i)
-    else if (state === 'view') closeViewer()
+    if (i >= 0) return openViewer(i)
+    const r = canvas.getBoundingClientRect()
+    ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1)
+    raycaster.setFromCamera(ndc, camera)
+    const bird = critters.poke(raycaster)
+    if (bird === 'ibis') toast('Off goes the bin chicken!')
+    if (!bird && state === 'view') closeViewer()
   }
 }
 
@@ -496,4 +504,4 @@ function toast(text) {
 }
 
 // For poking at it from the console.
-window.__hoop = { api, field, cones: () => cones }
+window.__hoop = { api, field, cones: () => cones, critters, camera, controls }
