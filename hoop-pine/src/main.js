@@ -35,18 +35,6 @@ const openAnchors = (() => {
   return anchors.filter(a => { r.set(a.p.clone().add(new THREE.Vector3(0, 0.05, 0)), up); return r.intersectObjects(pickables, false).length === 0 })
 })()
 const critters = buildCritters(scene, openAnchors, pickables)
-// Fairy lights: scattered round the outside of the tufts, a few hundred.
-{
-  const rnd = (i => () => (i = (i * 16807) % 2147483647) / 2147483647)(7)
-  const pts = []
-  for (const a of anchors) {
-    for (let k = 0; k < 2; k++) {
-      const ang = rnd() * Math.PI * 2, r = 0.5 + rnd() * 0.5
-      pts.push(new THREE.Vector3(a.p.x + Math.cos(ang) * r, a.p.y - 0.15 - rnd() * 0.5, a.p.z + Math.sin(ang) * r))
-    }
-  }
-  world.addFairyLights(pts, tree)
-}
 tree.scale.setScalar(0.001)
 
 const field = new ConeField(scene, 1000)
