@@ -11,6 +11,7 @@
 
 import { hasBadWords, textVerdict, drawingVerdict } from './moderate.js'
 import { ADMIN_HTML } from './admin.js'
+import { SITE } from './site.gen.js'
 
 const COLORS = new Set(['orange', 'pink', 'sun', 'mint', 'sky', 'grape'])
 const MAX_MESSAGE = 280, MAX_NAME = 40, MAX_DRAWING = 150_000
@@ -236,6 +237,15 @@ async function admin(req, env, url, path) {
     const { results } = await env.DB.prepare(`SELECT * FROM cones WHERE ${where} ORDER BY created_at DESC LIMIT 200`).all()
     return json({ cones: results.map(r => ({ ...publicCone(r), hidden: !!r.hidden, hiddenReason: r.hidden_reason, reports: r.reports })) })
   }
+  // Try the moderation on some words or a drawing without posting anything.
+  if (path === '/api/admin/check' && req.method === 'POST') {
+    const b = await req.json().catch(() => ({}))
+    const text = clean(b.text, MAX_MESSAGE)
+    const out = { words: text ? (hasBadWords(text) ? 'refused' : 'ok') : null }
+    if (text) out.guard = await textVerdict(env, text)
+    if (b.drawing) { const d = decodeDrawing(b.drawing); out.drawing = d?.error ? d : await drawingVerdict(env, d.bytes, b.model || undefined) }
+    return json(out)
+  }
   const m = /^\/api\/admin\/cones\/([\w-]+)$/.exec(path)
   if (m && req.method === 'POST') {
     const b = await req.json().catch(() => ({}))
@@ -254,12 +264,23 @@ async function admin(req, env, url, path) {
   return fail(404, 'Not found.')
 }
 
+function serveSite(path) {
+  const f = SITE[path === '/' ? '/index.html' : path]
+  if (!f) return new Response('Not found', { status: 404 })
+  const hashed = path.startsWith('/assets/')
+  return new Response(f.body, { headers: {
+    'content-type': f.type,
+    'cache-control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache',
+    'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin',
+  } })
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url)
     const path = url.pathname
     if (path === '/admin') return new Response(ADMIN_HTML, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } })
-    if (!path.startsWith('/api/')) return env.ASSETS.fetch(req)
+    if (!path.startsWith('/api/')) return serveSite(path)
 
     // Every visitor's device gets a random id, kept in a cookie.
     let device = deviceOf(req)

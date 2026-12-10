@@ -1,18 +1,18 @@
 name = "hoop-pine"
 main = "src/index.js"
+account_id = "d634236ef36abb6609f5b0a6ef80f9dd"
+workers_dev = true
+preview_urls = false
 compatibility_date = "2026-11-01"
 
-# The built page (../dist) is served by the same Worker, so the page and the
-# API share one address: no CORS, and the device cookie just works.
-[assets]
-directory = "../dist"
-binding = "ASSETS"
-run_worker_first = ["/api/*", "/admin"]
+# The built page (../dist) is bundled into the Worker (src/site.gen.js, made
+# by scripts/bundle-site.mjs), so the page and the API share one address: no
+# CORS, and the device cookie just works.
 
 [[d1_databases]]
 binding = "DB"
 database_name = "hoop-pine"
-database_id = "REPLACE_WITH_YOUR_D1_ID"  # npx wrangler d1 create hoop-pine
+database_id = "81e08528-a835-4d99-957a-847ca35a7041"
 migrations_dir = "migrations"
 
 [[r2_buckets]]
@@ -25,7 +25,7 @@ bucket_name = "hoop-pine-drawings"       # npx wrangler r2 bucket create hoop-pi
 binding = "AI"
 
 [vars]
-TURNSTILE_SITE_KEY = "1x00000000000000000000AA" # Cloudflare's test key: replace with yours
+TURNSTILE_SITE_KEY = "0x4AAAAAAGpIgVhLLWgVB3rq"
 
 # Secrets (npx wrangler secret put NAME), never in this file:
 #   ADMIN_TOKEN       the password for /admin

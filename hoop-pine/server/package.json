@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node -e \"const f=require('fs');f.writeFileSync('wrangler.dev.toml',f.readFileSync('wrangler.toml','utf8').replace(/\\[ai\\][^\\[]*/,''))\" && wrangler dev -c wrangler.dev.toml",
-    "deploy": "cd .. && npm run build:live && cd server && wrangler deploy",
+    "dev": "cd .. && npm run build:live && cd server && node scripts/bundle-site.mjs && node -e \"const f=require('fs');f.writeFileSync('wrangler.dev.toml',f.readFileSync('wrangler.toml','utf8').replace(/\\[ai\\][^\\[]*/,''))\" && wrangler dev -c wrangler.dev.toml",
+    "deploy": "cd .. && npm run build:live && cd server && node scripts/bundle-site.mjs && wrangler deploy",
     "migrate:local": "wrangler d1 migrations apply hoop-pine --local",
     "migrate:remote": "wrangler d1 migrations apply hoop-pine --remote",
     "smoke": "node test/smoke.mjs"
