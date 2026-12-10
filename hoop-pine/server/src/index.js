@@ -237,12 +237,17 @@ async function forgetDrawing(req, env, key) {
 }
 
 async function drawingFile(req, env, key, ctx) {
-  if (!/^[a-z0-9]+\.(png|webp)$/.test(key)) return new Response('Not found', { status: 404 })
+  if (!/^c[a-z0-9]{8,20}\.(png|webp)$/.test(key)) return new Response('Not found', { status: 404 })
   // Served from Cloudflare's edge cache, so asking for a drawing over and
   // over doesn't read R2 over and over.
   const cacheKey = new Request(new URL(req.url).origin + '/api/drawings/' + key)
   const hit = await caches.default.match(cacheKey).catch(() => null)
   if (hit) return hit
+  // R2 is the one paid service here (reads are billed past 10M a month), so a
+  // drawing is only fetched from it if the database says it exists. Made-up
+  // names cost a free D1 read, never an R2 one.
+  const known = await env.DB.prepare('SELECT 1 FROM cones WHERE drawing_key = ?').bind(key).first()
+  if (!known) return new Response('Not found', { status: 404, headers: { 'cache-control': 'public, max-age=300' } })
   const obj = await env.DRAWINGS.get(key)
   if (!obj) return new Response('Not found', { status: 404, headers: { 'cache-control': 'public, max-age=300' } })
   const res = new Response(obj.body, { headers: { 'content-type': obj.httpMetadata?.contentType || 'image/png', 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' } })
